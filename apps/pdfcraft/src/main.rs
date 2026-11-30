@@ -51,6 +51,8 @@ mod profile_root;
 mod reopen;
 mod single_instance;
 mod startup;
+#[cfg(target_os = "windows")]
+mod window_placement;
 #[cfg(test)]
 #[path = "windows_manifest.rs"]
 mod windows_manifest;
@@ -643,6 +645,13 @@ fn app_creator<'a>(
         #[cfg(target_os = "macos")]
         let apple_events_poll = apple_events.connect(intake.sender(), &cc.egui_ctx);
         let mut app = PdfCraftApp::with_intake(&cc.egui_ctx, intake);
+        #[cfg(target_os = "linux")]
+        if let Some(window) = cc.winit_window() {
+            use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
+            if window.display_handle().is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_))) {
+                app.use_wayland_clipboard(&cc.egui_ctx);
+            }
+        }
         let exit_watch = nightly_watch.clone();
         app.at_exit = Some(Box::new(move || nightly_session::finish_once(&exit_watch, true)));
         #[cfg(target_os = "macos")]
@@ -658,6 +667,7 @@ fn app_creator<'a>(
         app.attach_settings(settings);
         #[cfg(target_os = "windows")]
         if let Some(window) = cc.winit_window() {
+            window_placement::restore(window);
             set_taskbar_icon(window);
         }
         app.set_startup_update_check(!is_nightly());
