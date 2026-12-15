@@ -697,6 +697,20 @@ fn always_use_my_default_zoom_and_page_layout_survives_a_restart() {
     assert!(!legacy.always_default_view, "a legacy file without the key keeps it off");
 }
 
+/// Preferences names its Appearance card once: the theme settings in it have no second
+/// "Appearance" heading, and Show Page Edge Shadows is in that card, below its title.
+#[test]
+fn preferences_name_the_appearance_card_once() {
+    let label = egui::accesskit::Role::Label;
+    let mut h = harness(&[]);
+    assert!(h.execute("app.preferences"));
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_role_and_label(label, "Appearance").count(), 1, "one Appearance heading");
+    let card = h.get_by_role_and_label(label, "Appearance").rect().top();
+    assert!(h.get_by_label("Show Page Edge Shadows").rect().top() > card, "the shadows box is in the Appearance card");
+    assert!(h.get_by_label("Appearance Mode").rect().top() > card, "so are the theme settings");
+}
+
 #[test]
 fn preferences_turn_on_always_use_my_default_zoom_and_page_layout() {
     let mut h = harness(&[]);
@@ -2481,6 +2495,47 @@ fn full_screen_esc_closes_the_find_bar_before_leaving() {
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(!h.state().full_screen(), "the next Esc leaves full screen");
+}
+
+/// One Esc closes the find bar while its field still holds a typed search, as in 0.22.0 (#9254):
+/// the field does not take the first Esc to clear itself first.
+#[test]
+fn one_esc_closes_the_find_bar_with_a_typed_search_in_the_field() {
+    let mut h = harness(&[]);
+    h.state_mut().views[0].open_find();
+    h.run_steps(3);
+    h.event(egui::Event::Text("hello".to_owned()));
+    h.run_steps(3);
+    let typed = h.state().views[0].find.as_ref().map(|f| f.query.clone());
+    assert_eq!(typed.as_deref(), Some("hello"), "the search term went into the focused field");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().views[0].find.is_none(), "a single Esc closes the find bar");
+}
+
+/// A click into the field and the Esc can arrive in one batch; the runtime then holds the Esc for the next frame.
+#[test]
+fn one_esc_closes_the_find_bar_when_a_click_and_the_esc_share_a_batch() {
+    let mut h = harness(&[]);
+    h.state_mut().views[0].open_find();
+    h.run_steps(3);
+    h.event(egui::Event::Text("hello".to_owned()));
+    h.run_steps(3);
+    let at = h
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .rfind(|n| n.value().as_deref() == Some("hello"))
+        .expect("the find field holds the typed term")
+        .rect()
+        .center();
+    h.hover_at(at);
+    h.run_steps(1);
+    let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let esc = |pressed| egui::Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+    // `Harness::step` runs one frame per queued event, so put them into the raw input of a single frame instead.
+    h.input_mut().events.extend([press(true), press(false), esc(true), esc(false)]);
+    h.step();
+    h.run_steps(4);
+    assert!(h.state().views[0].find.is_none(), "one Esc closes the bar even right after a click into the field");
 }
 
 /// A search open in the Search panel, as the panel shows it.
