@@ -1492,6 +1492,24 @@ mod formcalc {
         run_formcalc(script, &ev, &doc, &form(), Limits::default())
     }
 
+    #[test]
+    fn formcalc_date_uses_the_current_local_calendar_day() {
+        // Read the local calendar day through the JavaScript host on either side of the
+        // FormCalc call, so the test is also valid when it happens to cross midnight.
+        let local = || {
+            let out = super::go(
+                r#"var d = new Date(); [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')"#,
+                &crate::Event::doc("Console"),
+            );
+            assert_eq!(out.error, None);
+            out.result.unwrap()
+        };
+        let before = local();
+        let date = calc(r#"Num2Date(Date(), "YYYY-MM-DD")"#);
+        let after = local();
+        assert!(date == before || date == after, "local dates {before}, {after}, FormCalc gave {date}");
+    }
+
     /// `xfa.layout.sheet` and `sheetCount` give what the JavaScript ones give.
     #[test]
     fn the_sheet_is_the_page_on_screen() {
@@ -1829,6 +1847,27 @@ mod formcalc {
         assert_eq!(calc(r#"UnitType("2.zero cm")"#), "in");
         assert_eq!(calc(r#"UnitValue("5.08cm", "kilograms")"#), "2");
         assert_eq!(calc(r#"UnitValue("6", "pt")"#), "432");
+    }
+
+    #[test]
+    fn uuid_has_fresh_values_and_supports_both_formats() {
+        let mut seen = std::collections::BTreeSet::new();
+        for script in ["Uuid()", "Uuid(0)", "Uuid(1)"] {
+            for _ in 0..4 {
+                let id = calc(script);
+                if script == "Uuid(1)" {
+                    assert_eq!(id.split('-').map(str::len).collect::<Vec<_>>(), [8, 4, 4, 4, 12]);
+                } else {
+                    assert_eq!(id.len(), 32);
+                }
+                let compact = id.replace('-', "");
+                assert_eq!(compact.len(), 32);
+                assert!(compact.bytes().all(|b| b.is_ascii_hexdigit()));
+                assert_eq!(&compact[12..13], "4");
+                assert!(matches!(compact.as_bytes()[16], b'8' | b'9' | b'a' | b'b'));
+                assert!(seen.insert(compact), "Uuid repeated across separate scripts");
+            }
+        }
     }
 
     fn assert_builtin_errors() {
@@ -2762,6 +2801,27 @@ mod data_objects {
             );
             assert_eq!(o.error, None, "{activity}: {o:?}");
             assert_eq!(o.result.as_deref(), Some(format!("{named}|3|3|{activity}").as_str()), "{activity}");
+        }
+    }
+
+    #[test]
+    fn both_ready_events_expose_the_same_script_visible_name() {
+        let doc = XfaDoc { page_count: 3, ..Default::default() };
+        let root = super::xfa_model::form();
+        for (activity, name) in [("ready", "ready"), ("layoutReady", "ready"), ("docReady", "docReady")] {
+            let event = XfaEvent { activity: activity.into(), target: "form1[0].page1[0].go[0]".into(), ..Default::default() };
+            let js = run_xfa(
+                "xfa.event.name + '|' + event.name + '|' + xfa.event.target.name + '|' + event.target.numPages",
+                &event,
+                &doc,
+                &root,
+                Limits::default(),
+            );
+            assert_eq!(js.error, None, "{activity}: {js:?}");
+            assert_eq!(js.result.as_deref(), Some(format!("{name}|{name}|go|3").as_str()));
+            let formcalc = crate::formcalc::run_formcalc(r#"Concat($event.name, "|", xfa.event.name)"#, &event, &doc, &root, Limits::default());
+            assert_eq!(formcalc.error, None, "{activity}: {formcalc:?}");
+            assert_eq!(formcalc.result.as_deref(), Some(format!("{name}|{name}").as_str()));
         }
     }
 }
