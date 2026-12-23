@@ -298,6 +298,13 @@ fn choice_and_check_box_object_model() {
 }
 
 #[test]
+fn util_printf_zero_pads_hexadecimal_fields() {
+    let o = go("util.printf('%04x|%4x|%02x|%04x|%04s', 255, 255, 4096, 0, 'xy')", &Event::doc("Console"));
+    assert_eq!(o.error, None);
+    assert_eq!(o.result.as_deref(), Some("00FF|  FF|1000|0000|  xy"));
+}
+
+#[test]
 fn util_printf_alternate_float_keeps_the_decimal_separator() {
     let o = go("util.printf('%#.0f|%,2#.0f|%,3#+06.0f|%#.1f|%#d|%.0f', 42, 1234, 7, 2, 3, 4)", &Event::doc("Console"));
     assert_eq!(o.error, None);
@@ -2167,6 +2174,20 @@ mod formcalc {
         assert_eq!(calc(r#"Format("999.99", 4.5)"#), "004.50");
         assert_eq!(calc(r#"Format("zzz9", 42)"#), "42");
         assert_eq!(calc(r#"Format("99", 12345)"#), "12345");
+    }
+
+    #[test]
+    fn isodate2num_validates_the_entire_calendar_date() {
+        for text in
+            ["2024-02-29T", "20240229Tnoon", "2024-02-29T25:00", "20240229T12:30Zjunk", "2024-02-29extra", "2024-2-9", "202402291", "2023-02-29"]
+        {
+            assert_eq!(calc(&format!(r#"IsoDate2Num("{text}")"#)), "0", "{text}");
+        }
+        let leap_day = calc(r#"Date2Num("2024-02-29", "YYYY-MM-DD")"#);
+        assert_ne!(leap_day, "0");
+        for text in ["20240229", "2024-02-29", "20240229T123045Z", "2024-02-29T23:59:59.5-04:00"] {
+            assert_eq!(calc(&format!(r#"IsoDate2Num("{text}")"#)), leap_day, "{text}");
+        }
     }
 
     /// IsoDate2Num reads the shorter ISO 8601 forms the XFA spec lists (`YYYY[MM[DD]]` and
