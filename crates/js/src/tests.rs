@@ -2177,6 +2177,18 @@ mod formcalc {
     }
 
     #[test]
+    fn isodate2num_keeps_the_date_for_leap_seconds() {
+        let day = calc(r#"Date2Num("2016-12-31", "YYYY-MM-DD")"#);
+        assert_ne!(day, "0");
+        for text in ["2016-12-31T23:59:60Z", "20161231T235960Z", "2016-12-31T23:59:60.5Z", "2016-12-31T20:29:60-03:30"] {
+            assert_eq!(calc(&format!(r#"IsoDate2Num("{text}")"#)), day, "{text}");
+        }
+        for text in ["2016-12-31T23:59:61Z", "2016-12-31T23:60:60Z"] {
+            assert_eq!(calc(&format!(r#"IsoDate2Num("{text}")"#)), "0", "{text}");
+        }
+    }
+
+    #[test]
     fn isodate2num_validates_the_entire_calendar_date() {
         for text in
             ["2024-02-29T", "20240229Tnoon", "2024-02-29T25:00", "20240229T12:30Zjunk", "2024-02-29extra", "2024-2-9", "202402291", "2023-02-29"]
@@ -3727,15 +3739,22 @@ fn an_empty_popup_menu_answers_null_without_asking() {
 /// A page request still returns every layer and reports the limitation (#8713).
 #[test]
 fn layer_page_filter_reports_document_wide_results() {
-    let d = DocInfo { layers: vec![crate::Layer { name: "Plan".into(), ..Default::default() }], ..doc() };
+    let d = DocInfo {
+        layers: vec![crate::Layer { name: "Plan".into(), ..Default::default() }, crate::Layer { name: "Notes".into(), ..Default::default() }],
+        ..doc()
+    };
+    let notice = "PdfCraft ignores the getOCGs page filter and returns all document layers.";
     // Each call runs on its own, so a notice is traced to the argument that made it.
-    for (argument, notices) in [("", 0), ("null", 0), ("undefined", 0), ("-1", 0), ("0", 1)] {
-        let script = format!("getOCGs({argument})[0].name");
+    for (argument, filtered) in [("", false), ("null", false), ("undefined", false), ("-1", false), ("0", true)] {
+        let script = format!("getOCGs({argument}).map(layer => layer.name).join('|')");
         let o = run(&script, &Event::doc("Console"), &d, &[], &[], Default::default());
         assert_eq!(o.error, None, "{script}");
-        assert_eq!(o.result.as_deref(), Some("Plan"), "{script}");
-        assert_eq!(o.console.len(), notices, "{script}: {:?}", o.console);
-        assert!(o.console.iter().all(|line| line.contains("getOCGs")), "{script}: {:?}", o.console);
+        assert_eq!(o.result.as_deref(), Some("Plan|Notes"), "{script}");
+        if filtered {
+            assert_eq!(o.console, [notice], "{script}");
+        } else {
+            assert!(o.console.is_empty(), "{script}: {:?}", o.console);
+        }
         assert!(o.layers.is_empty(), "{script}");
     }
     // Reading page by page reports the limitation once (#10855).
